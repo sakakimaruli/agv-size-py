@@ -1,0 +1,85 @@
+{
+  "camera": {
+    "source": "/home/a/agv-size-py/ideo/capture_20260615_171713.mp4",
+    "reconnect_seconds": 1.0,
+    "read_retry": 1,
+    "buffer_size": 1,
+    "open_timeout_msec": 5000,
+    "read_timeout_msec": 5000,
+    "first_frame_timeout": 3.0
+  },
+  "model": {
+    "path": "weights/best.pt",
+    "conf": 0.7,
+    "iou": 0.45,
+    "imgsz": 960,
+    "device": "",
+    "half": false
+  },
+  "rois": {
+    "out_station1": {
+      "polygon": [
+        [
+          1163,
+          727
+        ],
+        [
+          1154,
+          1150
+        ],
+        [
+          1518,
+          1174
+        ],
+        [
+          1507,
+          806
+        ]
+      ]
+    },
+    "out_station2": {
+      "polygon": [
+        [
+          1520,
+          808
+        ],
+        [
+          1529,
+          1178
+        ],
+        [
+          1819,
+          1189
+        ],
+        [
+          1821,
+          856
+        ]
+      ]
+    }
+  },
+  "logic": {
+    "empty_shelf_classes": [
+      "Shelf"
+    ],
+    "carrier_classes": [
+      "Shelf"
+    ],
+    "goods_classes": [],
+    "require_consecutive_frames": 1,
+    "min_overlap_box_ratio": 0.7,
+    "min_overlap_roi_ratio": 0.0,
+    "allow_center_in_roi": false,
+    "save_last_result_json": true,
+    "last_result_json_path": "last_rois_result.json",
+    "save_preview": false,
+    "save_preview_every_n": 10,
+    "preview_path": "last_detection.jpg"
+  },
+  "display": {
+    "show_window": true,
+    "window_name": "Camera YOLO ROI",
+    "select_roi_key": "s",
+    "quit_key": "q"
+  }
+}

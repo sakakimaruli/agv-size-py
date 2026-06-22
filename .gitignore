@@ -1,0 +1,35 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 日志和临时文件
+*.log
+*.log.*
+*.tmp
+*.temp
+
+# 虚拟环境
+venv/
+env/
+.venv/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 备份文件
+*.bak
+*.swp
+*.swo
+
+# 视频文件（保留 .mp4 也可以，删除这一行保留视频）
+ideo/*.mp4
+ideo/*.avi
+ideo/*.mov
+
+# IDE 配置
+.vscode/
+.idea/
+*.iml
