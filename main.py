@@ -15,7 +15,14 @@ from camera_detector import get_detector
 
 # ================= 配置参数 =================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# 把 main.py 所在目录固定为工作目录，后续所有相对路径都基于此目录
+os.chdir(BASE_DIR)
 DATA_FILE = os.path.join(BASE_DIR, "task_data.json")
+
+# 录像保存目录与保留天数（超过 RECORD_MAX_AGE_DAYS 天的录像会被自动清理）
+RECORD_DIR = os.path.join(BASE_DIR, "ideo-record")
+RECORD_MAX_AGE_DAYS = 2
+os.makedirs(RECORD_DIR, exist_ok=True)
 
 # 程序启动时是否恢复上一次未完成任务。
 AUTO_RESUME_SAVED_TASK = False
@@ -41,6 +48,15 @@ station_stop_events: Dict[str, threading.Event] = {
 thread_lock = threading.RLock()
 # 添加一个全局推理锁，防止两个线程同时调用YOLO推理导致显存OOM或冲突
 infer_lock = threading.Lock()
+
+# WMS 下发的 station_id -> 本系统出库位名称 的映射表。
+# 实际生效值由 load_station_mapping() 从 roi_config.json 的 station_mapping 字段加载，
+# 下面这组是兜底默认值，确保即使配置文件缺失也不会拒收任务。
+STATION_MAPPING_CONFIG_PATH = os.path.join(BASE_DIR, "roi_config.json")
+station_mapping: Dict[str, str] = {
+    "01": "out_station1",
+    "02": "out_station2",
+}
 
 
 def load_task_data() -> None:
@@ -74,6 +90,35 @@ def clear_task_data(station_name: str) -> None:
             del current_tasks[station_name]
             save_task_data()
             print(f"[Info] 已清空任务数据: {station_name}")
+
+
+# ================= 录像清理 =================
+def cleanup_old_recordings(max_age_days: float = RECORD_MAX_AGE_DAYS,
+                           record_dir: str = RECORD_DIR) -> None:
+    """删除 record_dir 下修改时间超过 max_age_days 天的 .mp4 录像文件。
+    多个线程并发调用是安全的：被其他线程先删掉的文件会被忽略。
+    """
+    if not os.path.isdir(record_dir):
+        return
+    now = time.time()
+    max_age_sec = float(max_age_days) * 24.0 * 3600.0
+    deleted = 0
+    for name in os.listdir(record_dir):
+        if not name.lower().endswith(".mp4"):
+            continue
+        path = os.path.join(record_dir, name)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        if now - mtime > max_age_sec:
+            try:
+                os.remove(path)
+                deleted += 1
+            except OSError as e:
+                print(f"[Warn] 删除过期录像失败: {path} -> {e}")
+    if deleted:
+        print(f"[Info] 已清理 {deleted} 个超过 {max_age_days} 天的录像 (目录: {record_dir})")
 
 
 # ================= YOLO 相机识别部分 =================
@@ -131,11 +176,13 @@ def detection_task(task_data: Dict[str, Any], stop_ev: threading.Event, station_
         # ========== 录像功能 ==========
         detector = get_detector()
         try:
+            # 每次开录前先清理过期录像，避免长期运行后占满磁盘
+            cleanup_old_recordings()
             # 等待相机首帧就绪
             frame, _ = detector._read_latest_frame()
             if frame is not None:
                 timestamp = time.strftime("%Y%m%d_%H%M%S")
-                video_path = os.path.join(BASE_DIR, f"{station_name}_{timestamp}.mp4")
+                video_path = os.path.join(RECORD_DIR, f"{station_name}_{timestamp}.mp4")
                 fourcc = cv2.VideoWriter_fourcc(*'mp4v')
                 h, w = frame.shape[:2]
                 video_writer = cv2.VideoWriter(video_path, fourcc, 10.0, (w, h))
@@ -169,17 +216,13 @@ def detection_task(task_data: Dict[str, Any], stop_ev: threading.Event, station_
                     print(f"[{station_name} Thread] ID [{task_id}] 上发延迟期间收到新任务或停止指令，取消上发，线程退出。")
                     return
 
-                # 上发 HTTP 请求
+                # 上发 HTTP 请求 (内部会无限重试，直到成功或外部中断)
                 upload_ok = send_outbound_result(task_data)
 
-                # 任务完成后清空本站点的持久化数据
+                # 任务成功上发完成后清空本站点的持久化数据
                 clear_task_data(station_name)
 
-                if upload_ok:
-                    print(f"[{station_name} Thread] ID [{task_id}] 上发完成，当前检测线程退出。")
-                else:
-                    print(f"[{station_name} Thread] ID [{task_id}] 上发失败，当前检测线程仍按一次任务结束处理。")
-
+                print(f"[{station_name} Thread] ID [{task_id}] 上发完成，当前检测线程退出。")
                 break
 
             time.sleep(DETECT_LOOP_INTERVAL_SEC)
@@ -195,6 +238,59 @@ def detection_task(task_data: Dict[str, Any], stop_ev: threading.Event, station_
         print(f"[{station_name} Thread] 生命周期结束，线程退出 [{task_id}]。")
 
 
+def load_station_mapping() -> None:
+    """从 roi_config.json 中读取 station_mapping 字段，覆盖全局 station_mapping。
+
+    配置格式示例:
+        "station_mapping": {
+            "01": "out_station1",
+            "AA": "out_station2"
+        }
+    key   = WMS 端下发的 station_id（字符串）
+    value = 本系统内的出库位名称，必须是 station_stop_events 中已存在的 key
+
+    加载失败 / 字段缺失 / 全部条目非法时，保留兜底默认映射，不影响主流程。
+    """
+    global station_mapping
+    try:
+        with open(STATION_MAPPING_CONFIG_PATH, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        print(f"[Warn] 找不到 {STATION_MAPPING_CONFIG_PATH}，保持默认 station_mapping: {station_mapping}")
+        return
+    except Exception as e:
+        print(f"[Warn] 读取 {STATION_MAPPING_CONFIG_PATH} 失败: {e}，保持默认 station_mapping: {station_mapping}")
+        return
+
+    raw = cfg.get("station_mapping")
+    if not isinstance(raw, dict) or not raw:
+        print(f"[Warn] roi_config.json 中缺少 station_mapping 字段，保持默认: {station_mapping}")
+        return
+
+    valid_stations = set(station_stop_events.keys())
+    cleaned: Dict[str, str] = {}
+    for sid, sname in raw.items():
+        sid_str = str(sid).strip()
+        sname_str = str(sname).strip()
+        if not sid_str or not sname_str:
+            print(f"[Warn] station_mapping 存在空键或空值，已忽略: {sid!r} -> {sname!r}")
+            continue
+        if sname_str not in valid_stations:
+            print(
+                f"[Warn] station_mapping 中 {sid_str!r} -> {sname_str!r} 的目标站位不存在 "
+                f"(合法值: {sorted(valid_stations)})，已忽略"
+            )
+            continue
+        cleaned[sid_str] = sname_str
+
+    if not cleaned:
+        print(f"[Warn] station_mapping 校验后无有效条目，保持默认: {station_mapping}")
+        return
+
+    station_mapping = cleaned
+    print(f"[Info] 已加载 station_mapping: {station_mapping}")
+
+
 def handle_new_id(data: Dict[str, Any]) -> None:
     """处理 WMSHttpServer 接收到的新 ID 数据。"""
     global current_tasks
@@ -202,14 +298,19 @@ def handle_new_id(data: Dict[str, Any]) -> None:
     with thread_lock:
         new_id = data.get("id")
         station_id = data.get("station_id")
-        
-        # 将 WMS 下发的 station_id 映射到我们代码里的出库位名称
-        if station_id == "01":
-            station_name = "out_station1"
-        elif station_id == "02":
-            station_name = "out_station2"
-        else:
-            print(f"[Warn] 收到未知 station_id [{station_id}]，任务将被忽略。")
+
+        if new_id is None or station_id is None:
+            print(f"[Warn] 数据缺少 id 或 station_id 字段: {data}")
+            return
+
+        # 从 station_mapping 配置中查找出库位，未配置则忽略
+        station_id_str = str(station_id).strip()
+        station_name = station_mapping.get(station_id_str)
+        if station_name is None:
+            print(
+                f"[Warn] 收到未配置的 station_id [{station_id_str}]，任务将被忽略。"
+                f"当前 station_mapping: {station_mapping}"
+            )
             return
             
         msg = f"[Main] 收到新的 WMS 任务 ID [{new_id}]，分配给出库位: {station_name}"
@@ -246,6 +347,8 @@ def handle_new_id(data: Dict[str, Any]) -> None:
 
 if __name__ == "__main__":
     load_task_data()
+    load_station_mapping()
+    cleanup_old_recordings()
 
     if current_tasks:
         if AUTO_RESUME_SAVED_TASK:
@@ -268,8 +371,19 @@ if __name__ == "__main__":
 
     print("[Main] 程序启动完成，等待 WMS 下发数据...")
 
+    detector = get_detector()
+
+    server_thread = threading.Thread(
+        target=run_server,
+        args=(handle_new_id,),
+        name="WmsHttpServer",
+        daemon=True,
+    )
+    server_thread.start()
+
     try:
-        run_server(handle_new_id)
+        # OpenCV 的 HighGUI 必须在主线程调用，主线程专职负责可视化渲染
+        detector.run_render_loop()
     except KeyboardInterrupt:
         print("\n[Info] 主程序正在退出，清理线程资源...")
         for station_name, stop_ev in station_stop_events.items():

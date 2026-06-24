@@ -1,4 +1,8 @@
 {
+  "station_mapping": {
+    "01": "out_station1",
+    "02": "out_station2"
+  },
   "camera": {
     "source": "/home/a/agv-size-py/ideo/capture_20260615_171713.mp4",
     "reconnect_seconds": 1.0,

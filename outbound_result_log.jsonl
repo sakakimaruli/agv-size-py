@@ -1,3 +1,6 @@
 {"warehouse_id": "W001", "station_id": "01", "station_type": "Out", "upload_time": "2026-06-18 16:17:05.203316", "has_carrier": true, "has_goods": false, "id": "55311"}
 {"warehouse_id": "W001", "station_id": "01", "station_type": "Out", "upload_time": "2026-06-18 16:29:42.043814", "has_carrier": true, "has_goods": false, "id": "55311"}
 {"warehouse_id": "W001", "station_id": "01", "station_type": "Out", "upload_time": "2026-06-18 16:50:06.508182", "has_carrier": true, "has_goods": false, "id": "55311"}
+{"warehouse_id": "W001", "station_id": "02", "station_type": "Out", "upload_time": "2026-06-24 13:13:34.264260", "has_carrier": true, "has_goods": false, "id": "12"}
+{"warehouse_id": "W001", "station_id": "02", "station_type": "Out", "upload_time": "2026-06-24 13:33:28.657430", "has_carrier": true, "has_goods": false, "id": "12"}
+{"warehouse_id": "W001", "station_id": "01", "station_type": "Out", "upload_time": "2026-06-24 13:34:09.938009", "has_carrier": true, "has_goods": false, "id": "11"}

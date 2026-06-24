@@ -18,6 +18,7 @@ except Exception:
 import argparse
 import json
 import os
+import queue
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -100,6 +101,10 @@ class CameraYoloDetector:
         self.hit_counts: Dict[str, int] = {}
         self.preview_counter = 0
         self.window_enabled = bool(self.config.get("display", {}).get("show_window", False))
+        # 渲染基础设施：检测线程只往队列丢帧，主线程负责 imshow/waitKey
+        self._display_lock = threading.Lock()
+        self._display_queue: "queue.Queue" = queue.Queue(maxsize=2)
+        self._window_open = False
 
         model_path = _as_abs_path(self.config["model"]["path"])
         if not os.path.exists(model_path):
@@ -576,36 +581,101 @@ class CameraYoloDetector:
                 preview_path = _as_abs_path(logic_cfg.get("preview_path", "last_detection.jpg"))
                 cv2.imwrite(preview_path, frame)
 
-        if self.window_enabled:
-            display_cfg = self.config.get("display", {})
-            window_name = display_cfg.get("window_name", "Camera ROI")
-            
-            # 设置窗口属性为可缩放并保持比例
-            cv2.namedWindow(window_name, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
-            
-            # 限制显示窗口的最大宽高，防止画面撑爆屏幕
-            h, w = frame.shape[:2]
-            max_display_w = 1280
-            if w > max_display_w:
-                scale = max_display_w / w
-                display_w = int(w * scale)
-                display_h = int(h * scale)
-                cv2.resizeWindow(window_name, display_w, display_h)
-            else:
-                cv2.resizeWindow(window_name, w, h)
-                
-            cv2.imshow(window_name, frame)
-            key = cv2.waitKey(1) & 0xFF
-            select_key = ord(str(display_cfg.get("select_roi_key", "s"))[0])
-            quit_key = ord(str(display_cfg.get("quit_key", "q"))[0])
-            if key == select_key:
-                # 关闭当前窗口以防止卡顿，因为 select_roi_interactively 也会开窗口
-                if self.window_enabled:
-                    cv2.destroyWindow(window_name)
-                self.select_roi_interactively()
-            elif key == quit_key:
-                self.window_enabled = False
-                cv2.destroyWindow(window_name)
+        with self._display_lock:
+            enabled = self.window_enabled
+        if enabled and frame is not None:
+            # cv2.imshow/waitKey 必须在主线程调用，子线程只往队列丢帧
+            payload = (frame.copy(), state)
+            try:
+                self._display_queue.put_nowait(payload)
+            except queue.Full:
+                try:
+                    self._display_queue.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    self._display_queue.put_nowait(payload)
+                except queue.Full:
+                    pass
+
+    def run_render_loop(self) -> None:
+        """主线程渲染循环：从队列取帧并显示，处理键盘事件。
+        必须从主线程调用，因为 cv2.imshow/waitKey/namedWindow 在子线程中调用会段错误。
+        按站位拆成独立窗口，避免多线程共享同一窗口资源。
+        """
+        display_cfg = self.config.get("display", {})
+        base_window_name = display_cfg.get("window_name", "Camera ROI")
+        select_key = ord(str(display_cfg.get("select_roi_key", "s"))[0])
+        quit_key = ord(str(display_cfg.get("quit_key", "q"))[0])
+        max_display_w = 1280
+        try:
+            while True:
+                with self._display_lock:
+                    enabled = self.window_enabled
+                if not enabled:
+                    if self._window_open:
+                        cv2.destroyAllWindows()
+                        self._window_open = False
+                    key = cv2.waitKey(100) & 0xFF
+                    if key == select_key:
+                        self.select_roi_interactively()
+                    continue
+                try:
+                    frame, state = self._display_queue.get(timeout=0.1)
+                except queue.Empty:
+                    key = cv2.waitKey(50) & 0xFF
+                    if key == select_key:
+                        self.select_roi_interactively()
+                    elif key == quit_key:
+                        with self._display_lock:
+                            self.window_enabled = False
+                        cv2.destroyAllWindows()
+                        self._window_open = False
+                    continue
+                drawn = False
+                for st_name, st_state in state.stations.items():
+                    wname = f"{base_window_name} - {st_name}"
+                    view = frame.copy()
+                    poly = np.array(st_state.roi["polygon"], dtype=np.int32)
+                    cv2.polylines(view, [poly], True, (0, 255, 255), 2)
+                    x1, y1 = st_state.roi["polygon"][0]
+                    cv2.putText(
+                        view,
+                        f"{st_name} empty={st_state.is_empty_shelf} hit={st_state.consecutive_hit_count}",
+                        (x1, max(25, y1 - 10)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2,
+                    )
+                    for det in st_state.detections:
+                        bx1, by1, bx2, by2 = det["bbox_xyxy_full_image"]
+                        cv2.rectangle(view, (bx1, by1), (bx2, by2), (0, 255, 0), 2)
+                        cv2.putText(
+                            view,
+                            f"{det['class_name']} {det['confidence']:.2f}",
+                            (bx1, max(25, by1 - 8)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2,
+                        )
+                    cv2.namedWindow(wname, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+                    h, w = view.shape[:2]
+                    if w > max_display_w:
+                        s = max_display_w / w
+                        cv2.resizeWindow(wname, int(w * s), int(h * s))
+                    else:
+                        cv2.resizeWindow(wname, w, h)
+                    cv2.imshow(wname, view)
+                    drawn = True
+                if drawn:
+                    self._window_open = True
+                key = cv2.waitKey(1) & 0xFF
+                if key == select_key:
+                    self.select_roi_interactively()
+                elif key == quit_key:
+                    with self._display_lock:
+                        self.window_enabled = False
+                    cv2.destroyAllWindows()
+                    self._window_open = False
+        finally:
+            cv2.destroyAllWindows()
+            self._window_open = False
 
     def release(self) -> None:
         self.reader_stop.set()

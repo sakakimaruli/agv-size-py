@@ -10,19 +10,19 @@
       "roi": {
         "polygon": [
           [
-            1174,
-            731
+            1163,
+            727
           ],
           [
-            1161,
-            1145
+            1154,
+            1150
           ],
           [
-            1516,
-            1169
+            1518,
+            1174
           ],
           [
-            1498,
+            1507,
             806
           ]
         ]
@@ -31,63 +31,87 @@
         {
           "class_id": 0,
           "class_name": "Shelf",
-          "confidence": 0.9552,
+          "confidence": 0.9792,
           "bbox_xyxy_full_image": [
-            1190,
-            705,
-            1574,
-            1160
+            1175,
+            696,
+            1578,
+            1155
           ],
           "bbox_xyxy_roi": [
-            29,
-            -26,
-            413,
-            429
+            21,
+            -31,
+            424,
+            428
           ],
           "center_xy_full_image": [
-            1382,
-            933
+            1377,
+            926
           ],
-          "overlap_box_ratio": 0.7005,
-          "overlap_roi_ratio": 0.9239
+          "overlap_box_ratio": 0.7061,
+          "overlap_roi_ratio": 0.9287
         }
       ],
-      "all_detections_count": 1,
-      "filtered_out_count": 0
+      "all_detections_count": 2,
+      "filtered_out_count": 1
     },
     "out_station2": {
-      "is_empty_shelf": false,
-      "raw_empty_shelf": false,
-      "has_carrier": false,
+      "is_empty_shelf": true,
+      "raw_empty_shelf": true,
+      "has_carrier": true,
       "has_goods": false,
-      "consecutive_hit_count": 0,
+      "consecutive_hit_count": 122,
       "roi": {
         "polygon": [
           [
-            1514,
+            1520,
             808
           ],
           [
-            1531,
-            1172
-          ],
-          [
-            1788,
+            1529,
             1178
           ],
           [
-            1771,
-            845
+            1819,
+            1189
+          ],
+          [
+            1821,
+            856
           ]
         ]
       },
-      "detections": [],
-      "all_detections_count": 1,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Shelf",
+          "confidence": 0.9789,
+          "bbox_xyxy_full_image": [
+            1542,
+            793,
+            1842,
+            1171
+          ],
+          "bbox_xyxy_roi": [
+            22,
+            -15,
+            322,
+            363
+          ],
+          "center_xy_full_image": [
+            1692,
+            982
+          ],
+          "overlap_box_ratio": 0.8315,
+          "overlap_roi_ratio": 0.9015
+        }
+      ],
+      "all_detections_count": 2,
       "filtered_out_count": 1
     }
   },
   "error": "",
-  "frame_age_ms": 1,
-  "infer_ms": 146,
+  "frame_age_ms": 29,
+  "infer_ms": 155,
   "roi_filter_rule": "box_overlap>=0.70"
 }
