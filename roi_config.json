@@ -4,7 +4,7 @@
     "02": "out_station2"
   },
   "camera": {
-    "source": "/home/a/agv-size-py/ideo/capture_20260615_171713.mp4",
+    "source": "rtsp://admin:Dhwl%402026@192.168.0.102:554/Streaming/Channels/102", 
     "reconnect_seconds": 1.0,
     "read_retry": 1,
     "buffer_size": 1,
